@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Solana Payout Board — bounty income, one screen</title>
+<style>
+  :root{--bg:#0b0f1a;--card:#141b2e;--line:#24304d;--text:#eef2ff;--muted:#9aa7c7;--accent:#14f195;--accent2:#9945ff;--warn:#ffb454}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:radial-gradient(1000px 500px at 80% -10%,#2a1b4d 0,transparent 60%),radial-gradient(800px 400px at 0 0,#06351f 0,transparent 55%),var(--bg);color:var(--text);font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;min-height:100vh;padding:28px 18px 60px}
+  .wrap{max-width:920px;margin:0 auto}
+  header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+  h1{font-size:30px;letter-spacing:-.5px}
+  h1 span{background:linear-gradient(90deg,var(--accent),var(--accent2));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .sub{color:var(--muted);margin-top:6px;max-width:560px;line-height:1.5}
+  .badge{border:1px solid var(--line);border-radius:999px;padding:7px 13px;color:var(--muted);font-size:13px;white-space:nowrap}
+  .badge b{color:var(--accent)}
+  .card{background:rgba(20,27,46,.88);border:1px solid var(--line);border-radius:18px;padding:20px;margin-bottom:16px}
+  .card h2{font-size:16px;margin-bottom:4px}
+  .card p.hint{color:var(--muted);font-size:13.5px;line-height:1.5;margin-bottom:14px}
+  .row{display:flex;gap:10px;flex-wrap:wrap}
+  input[type=text],input[type=number],input[type=date]{flex:1;min-width:180px;background:#0d1322;border:1px solid var(--line);border-radius:12px;color:var(--text);padding:12px 14px;font-size:14.5px;outline:none}
+  input:focus{border-color:var(--accent)}
+  button{background:linear-gradient(90deg,var(--accent),#0fd68a);color:#04150c;border:0;border-radius:12px;padding:12px 20px;font-weight:700;font-size:14.5px;cursor:pointer}
+  button.ghost{background:transparent;color:var(--text);border:1px solid var(--line)}
+  button:disabled{opacity:.55;cursor:wait}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:16px}
+  .stat{background:#0d1322;border:1px solid var(--line);border-radius:14px;padding:15px}
+  .stat .k{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.8px}
+  .stat .v{font-size:23px;font-weight:800;margin-top:6px;word-break:break-all}
+  .stat .s{color:var(--muted);font-size:12.5px;margin-top:3px}
+  .err{color:var(--warn);font-size:13.5px;margin-top:12px;display:none;line-height:1.5}
+  table{width:100%;border-collapse:collapse;margin-top:6px}
+  th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);font-size:14px;vertical-align:top}
+  th{color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.7px}
+  .pill{display:inline-block;border-radius:999px;padding:3px 10px;font-size:12px;font-weight:700}
+  .pill.soon{background:#3a2a10;color:var(--warn)}
+  .pill.ok{background:#0c2f1e;color:var(--accent)}
+  .pill.done{background:#232c44;color:var(--muted)}
+  .del{background:none;color:var(--muted);padding:2px 8px;font-size:16px}
+  footer{color:var(--muted);font-size:12.5px;line-height:1.6;margin-top:22px}
+  a{color:var(--accent)}
+  .rate{max-width:170px;flex:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Solana <span>Payout Board</span></h1>
+      <p class="sub">Built by a bounty earner in Indonesia, for bounty earners everywhere: check what actually landed in your Solana wallet, and never miss the next deadline. Read-only — no wallet connection, no keys, no funds moved.</p>
+    </div>
+    <div class="badge">Build Station · Winter Challenge · <b>v0.1</b></div>
+  </header>
+
+  <section class="card">
+    <h2>1 · What landed in my wallet?</h2>
+    <p class="hint">Paste any public Solana address. Balances are read live from Solana mainnet (SOL + USDC + USDT). Try the demo address if you don't have one handy.</p>
+    <div class="row">
+      <input type="text" id="addr" placeholder="Solana wallet address (e.g. 7xKz…)" autocomplete="off" spellcheck="false">
+      <input type="number" id="rate" class="rate" value="16000" min="1" title="IDR per 1 USD">
+      <button id="check">Check balance</button>
+      <button id="demo" class="ghost">Use demo address</button>
+    </div>
+    <div class="err" id="err"></div>
+    <div class="grid" id="stats" style="display:none">
+      <div class="stat"><div class="k">SOL</div><div class="v" id="vSol">–</div><div class="s">native balance</div></div>
+      <div class="stat"><div class="k">USDC</div><div class="v" id="vUsdc">–</div><div class="s" id="sUsdc">stablecoin</div></div>
+      <div class="stat"><div class="k">USDT</div><div class="v" id="vUsdt">–</div><div class="s" id="sUsdt">stablecoin</div></div>
+      <div class="stat"><div class="k">Stablecoins in IDR</div><div class="v" id="vIdr">–</div><div class="s">at your rate, left</div></div>
+      <div class="stat"><div class="k">Recent activity</div><div class="v" id="vTx">–</div><div class="s">latest signatures seen</div></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>2 · What deadline is next?</h2>
+    <p class="hint">Your bounty pipeline on one board. Saved in this browser only — add the bounties you are chasing and watch the countdown.</p>
+    <div class="row">
+      <input type="text" id="bName" placeholder="Bounty name">
+      <input type="text" id="bPrize" placeholder="Prize (e.g. 330 USDC)" style="max-width:190px;flex:none">
+      <input type="date" id="bDate" style="max-width:190px;flex:none">
+      <button id="addB">Add</button>
+    </div>
+    <table>
+      <thead><tr><th>Bounty</th><th>Prize</th><th>Deadline</th><th>Status</th><th></th></tr></thead>
+      <tbody id="bBody"></tbody>
+    </table>
+  </section>
+
+  <footer>
+    Race update v0.1 — built during Superteam Vietnam's Build Station: Winter Challenge.
+    Next laps: wallet labels, payout history with IDR conversion at transaction time, and deadline reminders.
+    Data: Solana mainnet public RPC, read-only. This page never asks for a seed phrase or private key — if any page does, close it.
+  </footer>
+</div>
+
+<script>
+const RPC = "https://api.mainnet-beta.solana.com";
+const MINTS = {
+  USDC: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  USDT: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+};
+const $ = id => document.getElementById(id);
+
+async function rpc(method, params){
+  const r = await fetch(RPC, {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({jsonrpc:"2.0", id:1, method, params})});
+  if(!r.ok) throw new Error("RPC HTTP " + r.status);
+  const j = await r.json();
+  if(j.error) throw new Error(j.error.message || "RPC error");
+  return j.result;
+}
+const fmt = (n,d=4) => Number(n).toLocaleString("en-US",{maximumFractionDigits:d});
+
+async function tokenBalance(owner, mint){
+  const res = await rpc("getTokenAccountsByOwner",[owner,{mint},{encoding:"jsonParsed"}]);
+  let total = 0;
+  for(const a of res.value){
+    const amt = a.account.data.parsed.info.tokenAmount;
+    total += Number(amt.uiAmount || 0);
+  }
+  return total;
+}
+
+async function check(){
+  const addr = $("addr").value.trim();
+  const err = $("err"); err.style.display = "none";
+  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr)){
+    err.textContent = "That does not look like a Solana address (base58, 32–44 characters). Check for spaces or a truncated copy.";
+    err.style.display = "block"; return;
+  }
+  const btn = $("check"); btn.disabled = true; btn.textContent = "Reading chain…";
+  try{
+    const [bal, usdc, usdt, sigs] = await Promise.all([
+      rpc("getBalance",[addr]),
+      tokenBalance(addr, MINTS.USDC),
+      tokenBalance(addr, MINTS.USDT),
+      rpc("getSignaturesForAddress",[addr,{limit:20}])
+    ]);
+    const rate = Number($("rate").value) || 16000;
+    $("vSol").textContent = fmt(bal.value/1e9, 6);
+    $("vUsdc").textContent = fmt(usdc, 2);
+    $("vUsdt").textContent = fmt(usdt, 2);
+    $("sUsdc").textContent = "≈ Rp" + fmt(usdc*rate,0);
+    $("sUsdt").textContent = "≈ Rp" + fmt(usdt*rate,0);
+    $("vIdr").textContent = "Rp" + fmt((usdc+usdt)*rate,0);
+    $("vTx").textContent = sigs.length + (sigs.length===20 ? "+" : "");
+    $("stats").style.display = "grid";
+    localStorage.setItem("payoutboard.addr", addr);
+  }catch(e){
+    err.textContent = "Could not read that wallet right now (" + e.message + "). Public RPC can rate-limit — wait a few seconds and try again. No funds are at risk: this page is read-only.";
+    err.style.display = "block";
+  }finally{
+    btn.disabled = false; btn.textContent = "Check balance";
+  }
+}
+$("check").addEventListener("click", check);
+$("addr").addEventListener("keydown", e => { if(e.key === "Enter") check(); });
+$("demo").addEventListener("click", () => {
+  // A public example address so the demo shows real on-chain data.
+  $("addr").value = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
+  check();
+});
+const saved = localStorage.getItem("payoutboard.addr");
+if(saved) $("addr").value = saved;
+
+/* ---- Bounty deadline board (local only) ---- */
+const SEED = [
+  {name:"Transit Finance — winners announced", prize:"1,000 USDC pool", date:"2027-01-01"},
+  {name:"TokenPocket Holiday Creator Challenge", prize:"1,000 USDC pool", date:"2027-01-04"},
+  {name:"Build Station Race Updates — submit video", prize:"50–100 USDC", date:"2027-01-19"}
+];
+let bounties = SEED;
+try { bounties = JSON.parse(localStorage.getItem("payoutboard.bounties") || "null") || SEED; } catch(e) { bounties = SEED; }
+if(!Array.isArray(bounties)) bounties = SEED;
+function saveB(){ localStorage.setItem("payoutboard.bounties", JSON.stringify(bounties)); }
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function renderB(){
+  const today = new Date(); today.setHours(0,0,0,0);
+  const rows = [...bounties].sort((a,b)=>a.date.localeCompare(b.date)).map(b=>{
+    const d = new Date(b.date+"T23:59:59");
+    const days = Math.ceil((d - today)/86400000);
+    const pill = days < 0 ? '<span class="pill done">passed</span>'
+      : days <= 7 ? '<span class="pill soon">'+days+'d left</span>'
+      : '<span class="pill ok">'+days+'d left</span>';
+    const idx = bounties.indexOf(b);
+    return "<tr><td>"+esc(b.name)+"</td><td>"+esc(b.prize)+"</td><td>"+esc(b.date)+"</td><td>"+pill+"</td>"+
+      '<td><button class="del" data-i="'+idx+'" title="Remove">×</button></td></tr>';
+  }).join("");
+  $("bBody").innerHTML = rows || '<tr><td colspan="5" style="color:var(--muted)">No bounties yet — add your first one above.</td></tr>';
+  document.querySelectorAll(".del").forEach(el=>el.addEventListener("click",()=>{
+    bounties.splice(Number(el.dataset.i),1); saveB(); renderB();
+  }));
+}
+$("addB").addEventListener("click", ()=>{
+  const name = $("bName").value.trim(), prize = $("bPrize").value.trim() || "—", date = $("bDate").value;
+  if(!name || !date) return;
+  bounties.push({name, prize, date}); saveB(); renderB();
+  $("bName").value = ""; $("bPrize").value = ""; $("bDate").value = "";
+});
+renderB();
+</script>
+</body>
+</html>
