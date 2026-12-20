@@ -41,6 +41,14 @@
   footer{color:var(--muted);font-size:12.5px;line-height:1.6;margin-top:22px}
   a{color:var(--accent)}
   .rate{max-width:170px;flex:none}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .chip{background:#0d1322;border:1px solid var(--line);color:var(--text);border-radius:999px;padding:7px 13px;font-size:13px;font-weight:600;cursor:pointer}
+  .chip:hover{border-color:var(--accent)}
+  .wallet-title{font-size:18px;font-weight:800;margin-top:16px;display:none}
+  .wallet-title span{color:var(--muted);font-size:13px;font-weight:500}
+  .amt-in{color:var(--accent);font-weight:800}
+  .amt-out{color:var(--warn);font-weight:800}
+  .mono{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}
 </style>
 </head>
 <body>
@@ -50,7 +58,7 @@
       <h1>Solana <span>Payout Board</span></h1>
       <p class="sub">Built by a bounty earner in Indonesia, for bounty earners everywhere: check what actually landed in your Solana wallet, and never miss the next deadline. Read-only — no wallet connection, no keys, no funds moved.</p>
     </div>
-    <div class="badge">Build Station · Winter Challenge · <b>v0.1</b></div>
+    <div class="badge">Build Station · Winter Challenge · <b>v0.2</b></div>
   </header>
 
   <section class="card">
@@ -62,13 +70,27 @@
       <button id="check">Check balance</button>
       <button id="demo" class="ghost">Use demo address</button>
     </div>
+    <div class="row" style="margin-top:10px">
+      <input type="text" id="label" placeholder="Wallet label (e.g. Bounty wallet)" maxlength="40" autocomplete="off">
+      <button id="saveLabel" class="ghost">Save label</button>
+    </div>
+    <div class="chips" id="chips"></div>
     <div class="err" id="err"></div>
+    <div class="wallet-title" id="walletTitle"></div>
     <div class="grid" id="stats" style="display:none">
       <div class="stat"><div class="k">SOL</div><div class="v" id="vSol">–</div><div class="s">native balance</div></div>
       <div class="stat"><div class="k">USDC</div><div class="v" id="vUsdc">–</div><div class="s" id="sUsdc">stablecoin</div></div>
       <div class="stat"><div class="k">USDT</div><div class="v" id="vUsdt">–</div><div class="s" id="sUsdt">stablecoin</div></div>
       <div class="stat"><div class="k">Stablecoins in IDR</div><div class="v" id="vIdr">–</div><div class="s">at your rate, left</div></div>
       <div class="stat"><div class="k">Recent activity</div><div class="v" id="vTx">–</div><div class="s">latest signatures seen</div></div>
+    </div>
+    <div id="historyWrap" style="display:none;margin-top:18px">
+      <h2 style="font-size:15px">Payout history <span style="color:var(--muted);font-weight:500;font-size:12.5px">· latest incoming / outgoing, read from transaction meta</span></h2>
+      <table>
+        <thead><tr><th>Date</th><th>Token</th><th>Amount</th><th>Transaction</th></tr></thead>
+        <tbody id="hBody"></tbody>
+      </table>
+      <p class="hint" id="hNote" style="margin-top:8px"></p>
     </div>
   </section>
 
@@ -88,8 +110,8 @@
   </section>
 
   <footer>
-    Race update v0.1 — built during Superteam Vietnam's Build Station: Winter Challenge.
-    Next laps: wallet labels, payout history with IDR conversion at transaction time, and deadline reminders.
+    Race update v0.2 — wallet labels and payout history shipped in lap 2, built during Superteam Vietnam's Build Station: Winter Challenge.
+    Next laps: IDR conversion at transaction time, and deadline reminders.
     Data: Solana mainnet public RPC, read-only. This page never asks for a seed phrase or private key — if any page does, close it.
   </footer>
 </div>
@@ -122,6 +144,86 @@ async function tokenBalance(owner, mint){
   return total;
 }
 
+
+/* ---- Wallet labels (local only) ---- */
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let labels = {};
+try { labels = JSON.parse(localStorage.getItem("payoutboard.labels") || "{}") || {}; } catch(e) { labels = {}; }
+if(typeof labels !== "object" || Array.isArray(labels)) labels = {};
+function saveLabels(){ localStorage.setItem("payoutboard.labels", JSON.stringify(labels)); }
+function renderChips(){
+  const entries = Object.entries(labels);
+  $("chips").innerHTML = entries.map(([a,l]) =>
+    '<button class="chip" data-addr="'+esc(a)+'" title="'+esc(a)+'">'+esc(l)+'</button>').join("");
+  document.querySelectorAll(".chip").forEach(el => el.addEventListener("click", () => {
+    $("addr").value = el.dataset.addr; check();
+  }));
+}
+function showWalletTitle(addr){
+  const t = $("walletTitle"), l = labels[addr];
+  t.innerHTML = l ? esc(l)+' <span>'+esc(addr.slice(0,4))+'…'+esc(addr.slice(-4))+'</span>' : "";
+  t.style.display = l ? "block" : "none";
+  $("label").value = l || "";
+}
+$("saveLabel").addEventListener("click", () => {
+  const addr = $("addr").value.trim(), l = $("label").value.trim().slice(0,40);
+  if(!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(addr)) return;
+  if(l) labels[addr] = l; else delete labels[addr];
+  saveLabels(); renderChips(); showWalletTitle(addr);
+});
+renderChips();
+
+/* ---- Payout history: parse balance deltas from transaction meta ---- */
+function parseDeltas(addr, tx){
+  // Returns [{token, amount}] net changes for addr in one transaction.
+  const out = [];
+  if(!tx || !tx.meta || tx.meta.err) return out;
+  const keys = tx.transaction.message.accountKeys.map(k => typeof k === "string" ? k : k.pubkey);
+  const i = keys.indexOf(addr);
+  if(i >= 0){
+    let lamports = (tx.meta.postBalances[i] || 0) - (tx.meta.preBalances[i] || 0);
+    if(i === 0) lamports += tx.meta.fee || 0; // fee payer: show transfer, not fee
+    if(lamports !== 0) out.push({token:"SOL", amount: lamports/1e9});
+  }
+  for(const [sym, mint] of Object.entries(MINTS)){
+    const sum = list => (list || []).filter(b => b.owner === addr && b.mint === mint)
+      .reduce((t,b) => t + Number(b.uiTokenAmount.uiAmount || 0), 0);
+    const d = sum(tx.meta.postTokenBalances) - sum(tx.meta.preTokenBalances);
+    if(Math.abs(d) > 1e-9) out.push({token:sym, amount:d});
+  }
+  return out;
+}
+async function loadHistory(addr, sigs){
+  const wrap = $("historyWrap"), body = $("hBody"), note = $("hNote");
+  wrap.style.display = "block";
+  body.innerHTML = '<tr><td colspan="4" style="color:var(--muted)">Reading recent transactions…</td></tr>';
+  note.textContent = "";
+  const rows = [];
+  let scanned = 0, attempts = 0;
+  for(const sig of sigs.slice(0,10)){
+    if(sig.err) continue;
+    if(attempts++) await new Promise(r => setTimeout(r, 500)); // public RPC rate-limits bursts
+    try{
+      const tx = await rpc("getTransaction",[sig.signature,
+        {encoding:"jsonParsed", maxSupportedTransactionVersion:0}]);
+      scanned++;
+      for(const d of parseDeltas(addr, tx)){
+        rows.push({time: sig.blockTime, token:d.token, amount:d.amount, signature:sig.signature});
+      }
+    }catch(e){ /* public RPC rate-limit: keep what we have, say so below */ }
+  }
+  rows.sort((a,b) => (b.time||0) - (a.time||0));
+  body.innerHTML = rows.length ? rows.map(r => {
+    const date = r.time ? new Date(r.time*1000).toISOString().slice(0,10) : "—";
+    const cls = r.amount > 0 ? "amt-in" : "amt-out";
+    const sign = r.amount > 0 ? "+" : "";
+    return "<tr><td>"+esc(date)+"</td><td>"+esc(r.token)+'</td><td class="'+cls+'">'+sign+fmt(r.amount, r.token==="SOL"?6:2)+
+      '</td><td class="mono"><a href="https://solscan.io/tx/'+esc(r.signature)+'" target="_blank" rel="noopener">'+
+      esc(r.signature.slice(0,8))+"…</a></td></tr>";
+  }).join("") : '<tr><td colspan="4" style="color:var(--muted)">No SOL/USDC/USDT movement in the latest transactions scanned.</td></tr>';
+  note.textContent = "Scanned " + scanned + " recent transactions on public RPC. Amounts are net balance changes from transaction meta — read-only, nothing signed.";
+}
+
 async function check(){
   const addr = $("addr").value.trim();
   const err = $("err"); err.style.display = "none";
@@ -147,6 +249,8 @@ async function check(){
     $("vTx").textContent = sigs.length + (sigs.length===20 ? "+" : "");
     $("stats").style.display = "grid";
     localStorage.setItem("payoutboard.addr", addr);
+    showWalletTitle(addr);
+    loadHistory(addr, sigs);
   }catch(e){
     err.textContent = "Could not read that wallet right now (" + e.message + "). Public RPC can rate-limit — wait a few seconds and try again. No funds are at risk: this page is read-only.";
     err.style.display = "block";
@@ -174,7 +278,6 @@ let bounties = SEED;
 try { bounties = JSON.parse(localStorage.getItem("payoutboard.bounties") || "null") || SEED; } catch(e) { bounties = SEED; }
 if(!Array.isArray(bounties)) bounties = SEED;
 function saveB(){ localStorage.setItem("payoutboard.bounties", JSON.stringify(bounties)); }
-const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function renderB(){
   const today = new Date(); today.setHours(0,0,0,0);
   const rows = [...bounties].sort((a,b)=>a.date.localeCompare(b.date)).map(b=>{
